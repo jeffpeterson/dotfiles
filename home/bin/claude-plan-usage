@@ -23,6 +23,7 @@
 #                 gives back
 # FABLE_RESET     the end of Fable's weekly window
 # OVERAGE_ENABLED whether the account permits usage beyond the subscription
+# CLAUDE_CONFIG_DIR the account these readings belong to
 #
 # Deps: bash, jq, curl, date.
 
@@ -76,6 +77,7 @@ epoch() { [ -n "$1" ] && date -d "$1" +%s.%N 2>/dev/null | awk '{ printf "%.0f",
 [ -n "$(val SEVEN_DAY_PCT)" ] || exit 0
 
 {
+	printf 'CLAUDE_CONFIG_DIR=%s\n' "$account"
 	printf 'SEVEN_DAY_PCT=%s\n' "$(val SEVEN_DAY_PCT)"
 	printf 'SEVEN_DAY_RESET=%s\n' "$(epoch "$(val SEVEN_DAY_RESET)")"
 	printf 'FIVE_HOUR_PCT=%s\n' "$(val FIVE_HOUR_PCT)"
