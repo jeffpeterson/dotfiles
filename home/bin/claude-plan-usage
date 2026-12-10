@@ -21,6 +21,8 @@
 # FABLE_PCT       Fable's meter: percent of its own cap
 # FABLE_WEEK_PCT  the points of the week Fable used, which a Fable reset
 #                 gives back
+# FABLE_RESET     the end of Fable's weekly window
+# OVERAGE_ENABLED whether the account permits usage beyond the subscription
 #
 # Deps: bash, jq, curl, date.
 
@@ -63,8 +65,10 @@ data="$(printf '%s' "$body" | jq -r '
 	  "FIVE_HOUR_PCT=\(.five_hour.utilization // "")",
 	  "FIVE_HOUR_RESET=\(.five_hour.resets_at // "")",
 	  "FABLE_PCT=\($f.value.percent // "")",
+	  "FABLE_RESET=\($f.value.resets_at // "")",
 	  "FABLE_WEEK_PCT=\($s.used_percent_of_weekly
-			// (if $f then $f.value.percent / 2 else "" end))"
+			// (if $f then $f.value.percent / 2 else "" end))",
+	  "OVERAGE_ENABLED=\(.extra_usage.is_enabled | if type == "boolean" then . else "" end)"
 ' 2>/dev/null)" || exit 0
 val() { printf '%s\n' "$data" | sed -n "s/^$1=//p"; }
 # The server's reset wobbles by a fraction of a second around the hour.
@@ -77,7 +81,9 @@ epoch() { [ -n "$1" ] && date -d "$1" +%s.%N 2>/dev/null | awk '{ printf "%.0f",
 	printf 'FIVE_HOUR_PCT=%s\n' "$(val FIVE_HOUR_PCT)"
 	printf 'FIVE_HOUR_RESET=%s\n' "$(epoch "$(val FIVE_HOUR_RESET)")"
 	printf 'FABLE_PCT=%s\n' "$(val FABLE_PCT)"
+	printf 'FABLE_RESET=%s\n' "$(epoch "$(val FABLE_RESET)")"
 	printf 'FABLE_WEEK_PCT=%s\n' "$(val FABLE_WEEK_PCT)"
+	printf 'OVERAGE_ENABLED=%s\n' "$(val OVERAGE_ENABLED)"
 	printf 'UPDATED_AT=%s\n' "$now"
 } >"$dir/plan$suffix.tmp.$$" && mv "$dir/plan$suffix.tmp.$$" "$dir/plan$suffix"
 rm -f "$dir/plan$suffix.tmp.$$"
