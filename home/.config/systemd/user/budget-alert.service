@@ -1,0 +1,9 @@
+[Unit]
+Description=Tell Jeff when the Claude or Codex week hits its limit
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.deno/bin:%h/.local/bin:%h/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+Environment=DENO_DIR=%h/.cache/deno
+ExecStart=%h/bin/budget-alert
+Slice=background.slice
