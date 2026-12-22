@@ -25,6 +25,10 @@
 #   claude-budget --json   the same as JSON, one object per line, each naming
 #                          its account
 #
+# An account may hold resets of its week (the graph's plan_reset rows, neither
+# used nor expired). Each counts as one more week of room, and the line says
+# how many it holds and when they expire.
+#
 # Codex's weekly use follows on a second line (codex-budget); a Codex week used
 # up makes the exit status 1 too, since further Codex runs spend credits.
 #
@@ -39,16 +43,24 @@ repo="${YAKS_REPO:-$HOME/code/tasks}"
 # The Claude accounts: CLAUDE_ACCOUNTS, else the graph's rows of the claude
 # provider, else ~/.claude.
 claude_provider=6371705b-c531-8a6a-bdf8-8691674ffb87
-accounts="${CLAUDE_ACCOUNTS:-$(yak graph query '.account *' --json 2>/dev/null \
-	| jq -r --arg p "$claude_provider" \
+rows="$(yak graph query '.account *' --json 2>/dev/null)"
+accounts="${CLAUDE_ACCOUNTS:-$(printf '%s' "$rows" | jq -r --arg p "$claude_provider" \
 		'.result[] | select(.account.provider == $p) | .account.home' 2>/dev/null \
 	| sort)}"
 [ -n "$accounts" ] || accounts="$HOME/.claude"
 count="$(wc -w <<<"$accounts")"
+# The resets held, one "<account's directory> <expiry>" a line.
+held="$(yak graph query '.plan_reset !plan_reset.used_at .fields=plan_reset' --json 2>/dev/null \
+	| jq -r --argjson rows "${rows:-null}" --argjson now "$now" '
+		($rows.result // [] | map({(.entity.eid): .account.home}) | add // {}) as $home
+		| .result[].plan_reset
+		| select((.expires | sub("\\.[0-9]+"; "") | fromdateiso8601) > $now)
+		| "\($home[.account] // "") \(.expires)"' 2>/dev/null | sort)"
 
 # A window against its pace: the share gone, the points held against it and
 # the points under pace (below zero, over). Arguments: the window in minutes,
-# the percent used, its reset in epoch seconds, the points a reset gives back.
+# the percent used, its reset in epoch seconds, the points a Fable reset gives
+# back, then when each reset held expires.
 pace() { deno run -q --config "$repo/deno.json" "$repo/bin/pace.ts" "$@"; }
 num() { awk -v v="$1" 'BEGIN { printf "%g", v }'; }
 
@@ -57,6 +69,8 @@ num() { awk -v v="$1" 'BEGIN { printf "%g", v }'; }
 account() {
 	local home="${1%/}" name suffix file reset week week_reset hour hour_reset
 	local fable fable_week updated week_gone hour_gone age other under over
+	local resets
+	mapfile -t resets < <(awk -v h="$home" '$1 == h { print $2 }' <<<"$held")
 	name="${home##*/}"; name="${name#.}"
 	[ "$home" = "$HOME/.claude" ] && suffix="" || suffix=".$name"
 	if [ -n "$suffix" ]; then
@@ -90,19 +104,24 @@ account() {
 	week="$(num "$week")"
 	# Other is what a Fable reset does not give back; the whole week when Fable
 	# is unknown.
-	read -r week_gone other under < <(pace 10080 "$week" "$week_reset" "${fable_week:-0}")
+	read -r week_gone other under < <(pace 10080 "$week" "$week_reset" "${fable_week:-0}" "${resets[@]}")
 	[ -n "$hour_reset" ] && read -r hour_gone _ _ < <(pace 300 "${hour:-0}" "$hour_reset")
 	age=$(( now - ${updated:-$now} ))
 	over=$(awk -v u="$under" 'BEGIN { print (u < 0) ? 1 : 0 }')
 
 	if [ "$json" = 1 ]; then
-		printf '{"account":"%s","week":%s,"fable":%s,"fable_week":%s,"other":%s,"week_gone":%s,"week_reset":"%s","five_hour":%s,"five_hour_gone":%s,"over_pace":%s,"age_s":%s}\n' \
+		printf '{"account":"%s","week":%s,"fable":%s,"fable_week":%s,"other":%s,"week_gone":%s,"week_reset":"%s","five_hour":%s,"five_hour_gone":%s,"over_pace":%s,"resets":%s,"age_s":%s}\n' \
 			"$home" "$week" "${fable:-null}" "${fable_week:-null}" "$other" "$week_gone" \
 			"$(date -u -d "@$week_reset" +%FT%TZ)" \
 			"${hour:-null}" "${hour_gone:-null}" \
-			"$( [ "$over" = 1 ] && echo true || echo false)" "$age"
+			"$( [ "$over" = 1 ] && echo true || echo false)" \
+			"$(jq -cn '$ARGS.positional' --args "${resets[@]}")" "$age"
 	else
-		local split cap
+		local split cap holds="" r
+		for r in "${resets[@]}"; do
+			holds+="${holds:+, }$(date -u -d "$r" '+%b %-d %H:%MZ')"
+		done
+		[ -n "$holds" ] && holds="; holds ${#resets[@]} reset$( ((${#resets[@]} > 1)) && echo s), expiring $holds, counted as more room"
 		if [ -n "$fable" ]; then
 			split="$(num "$fable_week") Fable, which a reset gives back, + $other other"
 			cap="Fable $(num "$fable")% of its cap"
@@ -110,10 +129,10 @@ account() {
 			split="Fable's share unknown"; cap="Fable unknown"
 		fi
 		[ "$count" -gt 1 ] && printf '%s: ' "$name"
-		printf 'week %s%% used (%s), %s%% gone (resets %s); %s; 5h %s%% used, %s%% gone; other %s; reading %ss old\n' \
+		printf 'week %s%% used (%s), %s%% gone (resets %s); %s; 5h %s%% used, %s%% gone; other %s%s; reading %ss old\n' \
 			"$week" "$split" "$week_gone" "$(date -u -d "@$week_reset" '+%a %H:%MZ')" \
 			"$cap" "${hour:-?}" "${hour_gone:-?}" \
-			"$( [ "$over" = 1 ] && echo over pace || echo under pace)" "$age"
+			"$( [ "$over" = 1 ] && echo over pace || echo under pace)" "$holds" "$age"
 	fi
 	return "$over"
 }
