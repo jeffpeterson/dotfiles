@@ -3,7 +3,11 @@
 # claude-budget — the plan's weekly and five-hour usage against pace.
 #
 # Reads the plan's meters from ~/.cache/claude-usage/plan, which
-# claude-plan-usage refreshes here when it is over five minutes old. Fable has
+# claude-plan-usage refreshes here when it is over five minutes old, and from
+# the graph's rate_limit rows, taking whichever reading is newer:
+# claude-plan-usage reads nothing once an account's CLI sign-in has expired,
+# while the spend duty reads it with the account's long-lived token and reports
+# a read that fails to the tracker (@yaks/session/usage `meter`). Fable has
 # its own meter, capped at half the week, and a Fable reset gives its share of
 # the week back. So pace is judged on the rest: the week's percent minus the
 # points Fable used, against the share of the window already gone. Using 15%
@@ -57,6 +61,18 @@ held="$(yak graph query '.plan_reset !plan_reset.used_at .fields=plan_reset' --j
 		| select((.expires | sub("\\.[0-9]+"; "") | fromdateiso8601) > $now)
 		| "\($home[.account] // "") \(.expires)"' 2>/dev/null | sort)"
 
+# The graph's newest reading of an account's week, five hours and Fable cap, a
+# line each: "<window> <percent> <resets> <read at>", times in epoch seconds.
+limits="$(yak graph query '.rate_limit .fields=rate_limit' --json 2>/dev/null)"
+graphed() {
+	printf '%s' "$limits" | jq -r --argjson rows "${rows:-null}" --arg home "$1" '
+		def epoch: if . then sub("\\.[0-9]+"; "") | fromdateiso8601 else 0 end;
+		($rows.result // [] | map(select(.account.home == $home) | .entity.eid) | first) as $a
+		| [.result[].rate_limit | select(.account == $a and (.window == 300 or .window == 10080))]
+		| group_by([.window, .model != null])[] | max_by(.at)
+		| "\(if .window == 300 then "hour" elif .model then "fable" else "week" end) \(.used) \(.resets | epoch) \(.at | epoch)"' 2>/dev/null
+}
+
 # A window against its pace: the share gone, the points held against it and
 # the points under pace (below zero, over). Arguments: the window in minutes,
 # the percent used, its reset in epoch seconds, the points a Fable reset gives
@@ -69,7 +85,7 @@ num() { awk -v v="$1" 'BEGIN { printf "%g", v }'; }
 account() {
 	local home="${1%/}" name suffix file reset week week_reset hour hour_reset
 	local fable fable_week updated week_gone hour_gone age other under over
-	local resets
+	local resets fable_reset seen key used ends at
 	mapfile -t resets < <(awk -v h="$home" '$1 == h { print $2 }' <<<"$held")
 	name="${home##*/}"; name="${name#.}"
 	[ "$home" = "$HOME/.claude" ] && suffix="" || suffix=".$name"
@@ -92,14 +108,29 @@ account() {
 				| xargs -r ls -t 2>/dev/null | head -1)"
 		fi
 	fi
-	[ -n "$file" ] || { echo "claude-budget: no usage reading of $home in $dir" >&2; return 2; }
-
 	week="$(val SEVEN_DAY_PCT)"; week_reset="$(val SEVEN_DAY_RESET)"
 	hour="$(val FIVE_HOUR_PCT)"; hour_reset="$(val FIVE_HOUR_RESET)"
 	fable="$(val FABLE_PCT)"; fable_week="$(val FABLE_WEEK_PCT)"
-	updated="$(val UPDATED_AT)"
+	fable_reset="$(val FABLE_RESET)"; updated="$(val UPDATED_AT)"
+	seen="${updated:-0}"
+	while read -r key used ends at; do
+		((at > seen)) || continue
+		((ends > 0)) || ends=""
+		case "$key" in
+		week) week="$used" week_reset="$ends" updated="$at" ;;
+		hour) hour="$used" hour_reset="$ends" ;;
+		fable)
+			# The graph keeps the cap's percent alone; the cap is half the week.
+			[ "$(num "$used")" = "$(num "${fable:-0}")" ] ||
+				fable_week="$(awk -v f="$used" 'BEGIN { print f / 2 }')"
+			fable="$used" fable_reset="$ends" ;;
+		esac
+	done < <(graphed "$home")
 	[ -n "$week" ] && [ -n "$week_reset" ] || {
-		echo "claude-budget: no weekly reading yet in $file" >&2; return 2; }
+		echo "claude-budget: no weekly reading of $home" >&2; return 2; }
+	# A window that has reset since it was read is unused.
+	[[ "$hour_reset" =~ ^[0-9]+$ ]] && ((hour_reset <= now)) && hour=0
+	[[ "$fable_reset" =~ ^[0-9]+$ ]] && ((fable_reset <= now)) && fable=0 fable_week=0
 
 	week="$(num "$week")"
 	# Other is what a Fable reset does not give back; the whole week when Fable

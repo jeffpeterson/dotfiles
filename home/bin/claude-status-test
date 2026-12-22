@@ -8,6 +8,8 @@ pass=0 fail=0
 trap 'rm -rf "$DIR"' EXIT
 export CLAUDE_ACCOUNTS="$HOME/.claude" # one account, not the graph's
 export CLAUDE_CREDENTIALS=/dev/null # no sign-in: nothing here reads the usage endpoint
+mkdir -p "$DIR/bin" && printf '#!/bin/sh\nexit 1\n' >"$DIR/bin/yak" && chmod +x "$DIR/bin/yak"
+export PATH="$DIR/bin:$PATH" # no graph: only the fixtures' readings
 BUDGET="$(dirname "$BIN")/claude-budget"
 
 check() {
