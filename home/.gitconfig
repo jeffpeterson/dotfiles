@@ -128,8 +128,7 @@
 
 # A GitHub transfer that carries nothing for 30 seconds fails: git by itself
 # waits for as long as the connection stays open. This counts only once the TLS
-# handshake is done; a stall before that fails after libcurl's own 300 seconds,
-# which git has no setting for.
+# handshake is done; ~/bin/git limits the stages before that.
 [http "https://github.com/"]
 	lowSpeedLimit = 1
 	lowSpeedTime = 30

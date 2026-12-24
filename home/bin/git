@@ -1,0 +1,90 @@
+#!/bin/bash
+# git, with a time limit on opening an HTTP connection. Git waits minutes on a
+# host that never answers, and has no setting for it. The commands that talk to
+# a remote run with curl's trace going to a watcher, which ends the transfer
+# when a connection is not open after GIT_CONNECT_LIMIT seconds (10) and says
+# which stage it stalled in. A stall once the connection is open is
+# http.lowSpeedTime's, in ~/.gitconfig.
+#
+# This process becomes the real git, so its input, output, signals and exit
+# code are git's own.
+
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  [[ -x $dir/git && ! $dir/git -ef $0 ]] && real=$dir/git && break
+done
+[[ $real ]] || { echo 'git: no other git on PATH' >&2; exit 127; }
+
+# The command is the first word that is not a global option or its value.
+command=
+skip=
+for arg; do
+  [[ $skip ]] && { skip=; continue; }
+  case $arg in
+    -C | -c | --git-dir | --work-tree | --namespace | --exec-path | \
+      --super-prefix | --config-env | --attr-source) skip=1 ;;
+    -*) ;;
+    *) command=$arg; break ;;
+  esac
+done
+
+case $command in
+  fetch | pull | push | clone | ls-remote | remote | submodule) ;;
+  f | r | pushf | sync) ;; # ~/.gitconfig's aliases for them
+  *) exec "$real" "$@" ;;
+esac
+[[ -z $GIT_TRACE_CURL && -e /proc/$$/fd ]] || exec "$real" "$@"
+
+# End the HTTP helpers below process $1; git then fails as it does for any
+# broken transfer, cleaning up after itself.
+hangup() {
+  local child name
+  for child in $(cat /proc/"$1"/task/*/children 2>/dev/null); do
+    read -r name 2>/dev/null </proc/"$child"/comm
+    [[ $name == git-remote-http* ]] && kill "$child" 2>/dev/null
+    hangup "$child"
+  done
+}
+
+# Follow the trace on stdin for the git at process $1. `stage` is empty while
+# nothing is being opened. The wait is short because a detached gc can hold the
+# trace open after git itself is done.
+watch() {
+  local limit=${GIT_CONNECT_LIMIT:-10} stage= since=0 line got
+  while :; do
+    IFS= read -r -t 0.5 line
+    got=$?
+    if ((got > 128)); then
+      kill -0 "$1" 2>/dev/null || return
+    elif ((got)); then
+      return
+    else
+      case $line in
+        *'Info: Established connection to'* | *'Info: Re-using existing'* | \
+          *'Info: Reusing existing'* | *'Info: Closing connection'* | \
+          *'Info: closing connection'* | *'Info: shutting down connection'*)
+          stage= ;;
+        *'in the .netrc file'*) next='looking up the host' ;;&
+        *'Info:   Trying '*)
+          next="connecting to ${line##*Trying }"; next=${next%...} ;;&
+        *'Establish HTTP proxy tunnel'* | *'CONNECT tunnel: '*)
+          next='waiting for the proxy to open a tunnel' ;;&
+        *'ALPN: curl offers'*) next='in the TLS handshake' ;;&
+        *'in the .netrc file'* | *'Info:   Trying '* | \
+          *'Establish HTTP proxy tunnel'* | *'CONNECT tunnel: '* | \
+          *'ALPN: curl offers'*)
+          [[ $stage ]] || since=$SECONDS
+          stage=$next ;;
+      esac
+    fi
+    if [[ $stage ]] && ((SECONDS - since >= limit)); then
+      echo "git: gave up after $limit s, stalled $stage" >&2
+      hangup "$1"
+      stage=
+    fi
+  done
+}
+
+exec 9> >(watch $$ >/dev/null)
+GIT_TRACE_CURL=/proc/$$/fd/9 GIT_TRACE_CURL_NO_DATA=1 exec "$real" "$@"
