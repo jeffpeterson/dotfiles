@@ -126,6 +126,12 @@
 	helper = 
 	helper = !gh auth git-credential
 
+# A GitHub connection that carries nothing for 30 seconds fails: git by itself
+# waits on a silent remote for as long as the connection stays open.
+[http "https://github.com/"]
+	lowSpeedLimit = 1
+	lowSpeedTime = 30
+
 # GitHub Git traffic uses gh credentials over HTTPS, independent of SSH agents.
 [url "https://github.com/"]
 	insteadOf = git@github.com:
