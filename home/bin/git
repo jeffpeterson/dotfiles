@@ -9,12 +9,9 @@
 # This process becomes the real git, so its input, output, signals and exit
 # code are git's own.
 
-real=
-IFS=: read -ra dirs <<<"$PATH"
-for dir in "${dirs[@]}"; do
-  [[ -x $dir/git && ! $dir/git -ef $0 ]] && real=$dir/git && break
-done
-[[ $real ]] || { echo 'git: no other git on PATH' >&2; exit 127; }
+# By its own path, never a search of PATH: a stand-in git found there may call
+# this one back, and the two then start each other without end (T-10513).
+real=/usr/bin/git
 
 # The command is the first word that is not a global option or its value.
 command=
