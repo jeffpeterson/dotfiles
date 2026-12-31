@@ -10,8 +10,13 @@ Environment=PATH=%h/.deno/bin:%h/.local/bin:%h/bin:/home/linuxbrew/.linuxbrew/bi
 Environment=LANG=C.UTF-8 LC_ALL=C.UTF-8
 # One module cache for every process on the box, whatever HOME a probe moves.
 Environment=DENO_DIR=%h/.cache/deno
+# The checkout's own `yak`, which no install on PATH replaces; the handoff and
+# failure drop-ins run it too.
+Environment=YAK_BIN=%h/code/tasks/bin/yak
+# Where a command an agent installs with Deno lands, never ~/.deno/bin.
+Environment=DENO_INSTALL_ROOT=%h/.yak/agents/deno
 ExecStartPre=/usr/bin/rm -f %t/yak-mail-%i.ready
-ExecStart=%h/.deno/bin/yak work --process yak-mail --config %h/.yak/yak.json --ready %t/yak-mail-%i.ready
+ExecStart=%h/code/tasks/bin/yak work --process yak-mail --config %h/.yak/yak.json --ready %t/yak-mail-%i.ready
 ExecStopPost=-/usr/bin/rm -f %t/yak-mail-%i.ready
 Restart=on-failure
 # A signalled yak drains and returns 143. Classify a deliberate stop as clean,

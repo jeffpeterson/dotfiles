@@ -7,8 +7,13 @@ WorkingDirectory=%h/.yak
 Environment=PATH=%h/.deno/bin:%h/.local/bin:%h/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 Environment=LANG=C.UTF-8 LC_ALL=C.UTF-8
 Environment=DENO_DIR=%h/.cache/deno
+# The checkout's own `yak`, which no install on PATH replaces; the handoff and
+# failure drop-ins run it too.
+Environment=YAK_BIN=%h/code/tasks/bin/yak
+# Where a command an agent installs with Deno lands, never ~/.deno/bin.
+Environment=DENO_INSTALL_ROOT=%h/.yak/agents/deno
 ExecStartPre=/usr/bin/rm -f %t/yak-tracker-%i.ready
-ExecStart=%h/.deno/bin/yak work --config %h/.yak/tracker.json --roles effects,@yaks/tracker,@yaks/mail --ready %t/yak-tracker-%i.ready
+ExecStart=%h/code/tasks/bin/yak work --config %h/.yak/tracker.json --roles effects,@yaks/tracker,@yaks/mail --ready %t/yak-tracker-%i.ready
 ExecStopPost=-/usr/bin/rm -f %t/yak-tracker-%i.ready
 Restart=on-failure
 # A signalled yak drains and returns 143. Classify a deliberate stop as clean,
